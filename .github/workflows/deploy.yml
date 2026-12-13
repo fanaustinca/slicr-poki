@@ -1,9 +1,8 @@
-name: Test, deploy and update the portal branches
+name: Deploy the Poki build to Pages
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -12,82 +11,28 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages-${{ github.ref }}
+  group: pages
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Build + headless browser tests (Puppeteer)
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx puppeteer browsers install chrome
-      - run: npm run build
-      - run: npm run test:logic
-      - run: npm run test:e2e
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: tests/screenshots/
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        with:
-          path: dist
-
   deploy:
-    name: Deploy to Pages
-    needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
-
-  # The crazygames and poki branches are main plus a one-line platform.json. After every tested push to main this
-  # merges it into both, tests each one against its site's rules, and keeps the folder to upload as an artifact.
-  portals:
-    name: Update ${{ matrix.site }} branch
-    needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        site: [crazygames, poki]
-    steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Merge main
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B ${{ matrix.site }} origin/${{ matrix.site }}
-          git merge --no-edit ${{ github.sha }}
-          grep -q '"${{ matrix.site }}"' platform.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx puppeteer browsers install chrome
-      - run: node tests/portal.mjs ${{ matrix.site }}
-      - run: git push origin ${{ matrix.site }}
-      - uses: actions/upload-artifact@v4
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: npm run build
+      - run: npm run test:logic
+      - uses: actions/upload-pages-artifact@v3
         with:
-          name: slicr-${{ matrix.site }}
-          path: portal/${{ matrix.site }}
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

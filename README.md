@@ -2,7 +2,7 @@
 
 A 3D glass block puzzle for the browser. Fill a flat layer of the cube and a blade of light slices it clean off.
 
-**Play: https://fanaustinca.github.io/slicr/**
+**Play the Poki version: https://fanaustinca.github.io/slicr-poki/**
 
 ## Modes
 - **Classic**: Beginner (4×4×4), Medium (5×5×5) and Expert (6×6×6 with multi-layer pieces). Levels rise as you slice, shapes get harder, and short dares pay out power-ups.
