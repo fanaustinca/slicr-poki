@@ -1,10 +1,10 @@
 import { defineConfig } from 'vite';
 import fs from 'node:fs';
 
-// Which site this build is for. platform.json is the only file that differs between the main, crazygames and poki branches.
+// Which site (or the android app) this build is for. platform.json is the only file that differs between the main, crazygames and poki branches.
 const target = process.env.PLATFORM || JSON.parse(fs.readFileSync('platform.json', 'utf8')).target;
 const SDK = { crazygames: 'https://sdk.crazygames.com/crazygames-sdk-v3.js', poki: 'https://game-cdn.poki.com/scripts/v2/poki-sdk.js' }[target];
-if (target !== 'web' && !SDK) throw new Error(`Unknown platform "${target}"`);
+if (!['web', 'android'].includes(target) && !SDK) throw new Error(`Unknown platform "${target}"`);
 
 export default defineConfig({
   base: './',

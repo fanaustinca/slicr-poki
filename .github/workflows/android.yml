@@ -1,0 +1,64 @@
+name: Android app
+
+on:
+  push:
+    branches: [main, android-setup]
+    paths: ['android/**', 'src/**', 'capacitor.config.json', 'package.json', 'tests/android.mjs', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the app and try it on an emulated phone
+    if: github.repository == 'fanaustinca/slicr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: npm run android
+      - name: Test APK and (unsigned) store bundle
+        working-directory: android
+        run: for i in 1 2 3; do ./gradlew --no-daemon assembleDebug bundleRelease && exit 0; sleep 60; done; exit 1 # the download servers sometimes say no
+      - run: |
+          mkdir out && cp android/app/build/outputs/apk/debug/app-debug.apk out/slicr-test.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab out/slicr-unsigned.aab && ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slicr-android
+          path: out
+      - name: Allow the emulator to use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: node tests/android.mjs out/slicr-test.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screenshots
+          path: tests/screenshots/android-*

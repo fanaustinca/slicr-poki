@@ -26,6 +26,9 @@ In the endless modes a **lifeline** turns up two or three times a game: just bef
 | Power-ups | buttons on the left | `Z` `X` `C` |
 | Pause | button at the top | `P` |
 
+## Android
+The app is the same game inside Capacitor (`android/`, `src/platform/android.js`). GitHub builds it (workflow *Android app*), plays it on an emulated phone (`tests/android.mjs`) and keeps the APK and the unsigned store bundle as artifacts. `npm run android` refreshes the web part; `node tools/icons.mjs` redraws the icons.
+
 ## Development
 ```
 npm install

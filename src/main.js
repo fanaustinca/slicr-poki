@@ -24,6 +24,8 @@ const ui = $('#ui'); const loading = el('<div class="load"><i></i></div>'); docu
 const stage = new Stage($('#gl')); { const pm = new THREE.PMREMGenerator(stage.renderer); stage.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; stage.scene.environmentIntensity = 0.35; }
 const audio = new AudioEngine(); audio.vol = { music: save.set.music, sfx: save.set.sfx };
 const blocks = new Blocks(stage.scene, stage.shared), extras = new Extras(stage.scene, stage.shared), fx = new Fx(stage.scene, stage.shared), worlds = new Worlds(stage, fx);
+// a phone whose graphics driver refuses the full block shader still gets blocks, just simpler ones
+stage.renderer.debug.onShaderError = (gl, program, vs, fs) => { if (!blocks.simplify(gl.getShaderSource(fs))) console.error("Shader Error", gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs), gl.getProgramInfoLog(program)); };
 const WIDS = WORLDS.map((w) => w.id);
 
 // ------------------------------------------------------------------ HUD callbacks from the board view
@@ -294,6 +296,9 @@ function finishDrag() { const s = view.drop(); ptr = null; document.body.style.c
 function cancelDrag() { const d = view.drag; if (d) { view.drag = null; view.fits = null; view.trayFx[d.slot] = { in: 1 }; } ptr = null; document.body.style.cursor = ''; syncFits(); }
 addEventListener('pointerup', (e) => { if (!ptr || ptr.carry || e.pointerId !== ptr.id) return; if (view.drag) { finishDrag(); return; } if (ptr.slot !== undefined && !blocked()) rotateSlot(ptr.slot); ptr = null; });
 addEventListener('pointercancel', cancelDrag); addEventListener('contextmenu', (e) => e.preventDefault()); addEventListener('blur', () => { if (view.drag) cancelDrag(); });
+/** The phone's back button does what Escape does; on the results it goes to the menu or the map, and on the main menu it puts the app away. */
+platform.onaway = (away) => { if (away && view.drag) cancelDrag(); if (audio.ctx) audio.ctx[away ? 'suspend' : 'resume'](); };
+platform.onback = () => { const sh = $$('.sheet').at(-1); if (ad.on) return; if (!sh && screen === 'title') platform.leave(); else if (sh && !sh.esc) { if (run?.g.over) { if (run.kind === 'level') map(run.l.world); else title(); } } else dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); };
 function syncFits() { document.body.classList.toggle('drag', !!view.drag); $$('.seglay').forEach((s) => s.classList.toggle('fit', !!view.fits?.[+s.dataset.y])); }
 let wheelT = 0; addEventListener('wheel', (e) => { if (!e.target.closest?.('.sheet,.worlds')) e.preventDefault(); if (blocked() || Math.abs(e.deltaY) < 4) return; const n = performance.now(); if (n - wheelT < 90) return; wheelT = n; view.setActive(view.active + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
 let mouse = { x: innerWidth / 2, y: innerHeight / 2 }; addEventListener('pointermove', (e) => { mouse = { x: e.clientX, y: e.clientY }; }, { capture: true });

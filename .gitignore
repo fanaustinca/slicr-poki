@@ -4,3 +4,4 @@ tests/screenshots
 portal
 media/raw
 media/*.mp4
+dist-android
