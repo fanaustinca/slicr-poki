@@ -3,7 +3,7 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Game, CLASSIC, GEM_RATE, isFilled } from './core/game.js';
+import { Game, CLASSIC, DEBUT, GEM_RATE, isFilled } from './core/game.js';
 import { bestMove, botMove } from './core/bot.js';
 import { LEVELS, WORLDS, ORDER, MAIN_LEVELS, nextLevel, levelConfig, starsFor, seasonLeft } from './core/levels.js';
 import { hashStr } from './core/rng.js';
@@ -47,7 +47,7 @@ const hud = {
   gift(k) { if (k !== 'points' && k !== 'surge') gain(k); refresh(); },
   step(s) {
     if (s.t === 'surge') { if (s.on) { banner('SURGE', 'Double points for 6 pieces, plus a power-up', 'gold', 1.8); audio.sfx('surge', { gain: 0.6, send: 0.3 }); stage.ca = 1; stage.flashTo('#ffc860', 0.2); save.stats.surges++; gain(s.power); } refresh(); return 0.05; }
-    if (s.t === 'level') { run.rose = stage.time; banner(`LEVEL ${s.level}`, s.level === run.g.cfg.dripFrom ? 'Watch out: blobs start dripping in' : 'Shapes get trickier', 'lvl', 1.6); audio.fanfare(); worlds.setPalette(s.level - 1); audio.play(Math.floor((s.level - 1) / 3) % 2 ? 'classic2' : 'classic'); fx.ring(0, 0.1, 0, 7, new THREE.Color(THEMES.classic.accent), 1); refresh(); return 0.2; }
+    if (s.t === 'level') { const every = platform.breakLevels; if (every && !run.g.cfg.debut && s.level >= (run.restAt ||= every)) { run.rest = true; run.restAt = (Math.floor(s.level / every) + 1) * every; } banner(`LEVEL ${s.level}`, s.level === run.g.cfg.dripFrom ? 'Watch out: blobs start dripping in' : 'Shapes get trickier', 'lvl', 1.6); audio.fanfare(); worlds.setPalette(s.level - 1); audio.play(Math.floor((s.level - 1) / 3) % 2 ? 'classic2' : 'classic'); fx.ring(0, 0.1, 0, 7, new THREE.Color(THEMES.classic.accent), 1); refresh(); return 0.2; }
     if (s.t === 'rescue') { banner('LIFELINE', s.slots.length > 1 ? 'The golden pieces are cut to fit' : 'The golden piece is cut to fit', 'gold', 2); audio.fanfare(); stage.flashTo('#ffc860', 0.16); run.stuck = false; unhint('stuck'); save.stats.lifelines += run.dev ? 0 : 1; for (const i of s.slots) view.trayFx[i] = { in: -0.3 }; view.setActive(s.y); refresh(); return 0.2; }
     if (s.t === 'stuck') { hint('No piece fits. Use a power-up to keep going!', 'stuck'); $$('.pw').forEach((b) => b.classList.toggle('nudge', !b.disabled)); audio.sfx('deny', { gain: 0.4 }); run.stuck = true; refresh(); return 0; }
     if (s.t === 'win') { winLevel(s); return 0; } if (s.t === 'lose') { endRun(s.why); return 0; }
@@ -68,31 +68,30 @@ function buzz(p) { if (save.set.buzz && ptrTouch) try { navigator.vibrate?.(p); 
 let ptrTouch = false; addEventListener('pointerdown', (e) => { ptrTouch = e.pointerType === 'touch'; }, { capture: true });
 const click = () => { audio.unlock(); audio.sfx('click', { gain: 0.35 }); };
 // ------------------------------------------------------------------ the site around the game: ad breaks, mute switch, gameplay signals
-const ad = { on: false, last: performance.now(), played: false }; let playing = false;
+const ad = { on: false, played: false }; let playing = false;
 platform.onmute = () => audio.hush('site', platform.muted); platform.onmute();
 /** Runs `next` after an ad, if the site has one to show. Only ever called between games or from a pause the player ends. */
 async function adBreak(next) {
   if (ad.on) return; if (!platform.ads) { next(); return; }
   ad.on = true; signal(); const wall = el('<div class="adwait"></div>'); document.body.append(wall);
-  await platform.adBreak(() => { audio.hush('ad', true); ad.last = performance.now(); });
+  await platform.adBreak(() => { audio.hush('ad', true); });
   audio.hush('ad', false); wall.remove(); ad.on = false; next(); signal();
 }
 /**
- * Is now a fair moment for an ad between games? Never before the first game, never in the first minutes of a visit, never soon after another ad,
- * and never after a quick restart or a very short game. Poki wants to hear about every break and decides by itself (gap 0).
+ * Every start of a game, next level and retry is reported as an ad opportunity. How often one really shows an ad is up to the site: both Poki
+ * and CrazyGames keep their own minimum time between ads and ask games not to add one. Only CrazyGames is spared the first start of a visit.
  */
-const adDue = () => ad.played && (!platform.gap || (performance.now() - ad.last > platform.gap * 1000 && ad.worth));
-function enter(go) { if (adDue()) adBreak(go); else go(); ad.played = true; }
+function enter(go) { if (ad.played || platform.firstBreak) adBreak(go); else go(); ad.played = true; }
 /** Tells the site whether somebody is actually playing right now. */
 /** Share of the 200 main levels cleared, for sites that ask how far players get. */
 function reportProgress() { platform.progress(Math.floor(LEVELS.filter((l) => !l.fest && save.levels[l.id]?.stars).length / MAIN_LEVELS * 100)); }
 let touched = false; for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { touched = true; }, { capture: true });
 function signal() { const now = S.ready && (touched || !platform.firstInput) && !run?.intro && !ad.on && screen === 'play' && !!run && !run.g.over && !$('.sheet'); if (now !== playing) { playing = now; if (now) platform.play(); else platform.stop(); } }
-/** Long endless games: once the level rises after 7 minutes without an ad, offer a breather. The ad waits for the player's click. */
+/** Endless games have no natural breaks, so every few levels (never on a timer) there is a breather, held back during a big combo. The ad waits for the player's click. */
 function breather() {
-  if (!platform.breakAfter || run?.kind === 'level' || !run || run.g.over || $('.sheet') || view.drag || !view.idle || run.g.combo > 3 || performance.now() - ad.last < platform.breakAfter * 1000 || !(stage.time - run.rose < 8)) return;
-  run.rose = undefined;
-  const c = el(`<div class="card"><h2>Level ${run.g.level} reached</h2><p style="margin:8px 0 18px">Take a breath. ${fmt(run.g.score)} points and counting.</p></div>`), go = () => { s.close(); adBreak(() => {}); }, s = sheet(c); s.esc = go; const b = btn('main', `${I.play} Keep going`, go); b.style.width = '100%'; c.append(b); b.focus({ preventScroll: true }); ad.last = performance.now();
+  if (!run?.rest || run.g.over || $('.sheet') || view.drag || !view.idle || run.g.combo > 3) return;
+  run.rest = false; if (!platform.breakLevels) return;
+  const c = el(`<div class="card"><h2>Level ${run.g.level} reached</h2><p style="margin:8px 0 18px">Take a breath. ${fmt(run.g.score)} points and counting.</p></div>`), go = () => { s.close(); adBreak(() => {}); }, s = sheet(c); s.esc = go; const b = btn('main', `${I.play} Keep going`, go); b.style.width = '100%'; c.append(b); b.focus({ preventScroll: true });
 }
 addEventListener('pointerdown', () => audio.unlock(), { capture: true }); addEventListener('keydown', () => audio.unlock(), { capture: true });
 const btn = (cls, html, fn, label) => { const b = el(`<button class="btn ${cls}" ${label ? `aria-label="${label}"` : ''}>${html}</button>`); b.onclick = () => { click(); fn(); }; return b; };
@@ -177,13 +176,12 @@ function levelCard(id) {
 
 // ------------------------------------------------------------------ starting a run
 function startClassic(k, gem, over) { let made; enter(() => { made = playClassic(k, gem, over); }); return made; }
-function playClassic(k, gem, over) { const g = new Game({ ...CLASSIC[k], gemRate: gem ? GEM_RATE : 0, ...over }); begin({ kind: 'classic', key: `classic-${k}${gem ? '-gem' : ''}`, label: `${CLASSIC[k].label}${gem ? ' gems' : ''}`, again: () => startClassic(k, gem) }, g, 'classic', 'classic'); return g; }
+function playClassic(k, gem, over) { const g = new Game({ ...CLASSIC[k], gemRate: gem ? GEM_RATE : 0, ...(save.stats.games ? {} : DEBUT), ...over }); begin({ kind: 'classic', key: `classic-${k}${gem ? '-gem' : ''}`, label: `${CLASSIC[k].label}${gem ? ' gems' : ''}`, again: () => startClassic(k, gem) }, g, 'classic', 'classic'); return g; }
 function daily() { enter(playDaily); }
 function playDaily() { const d = today(); begin({ kind: 'daily', key: 'daily', label: 'Daily cube', date: d, again: daily }, new Game({ ...CLASSIC.medium, gemRate: 0.07, bombRate: 0.09 }, hashStr('slicr' + d)), 'classic', 'classic2'); }
 function startLevel(id) { enter(() => playLevel(id)); }
 function playLevel(id) { const l = LEVELS[id - 1]; begin({ kind: 'level', id, l, key: 'level-' + id, label: l.name, again: () => startLevel(id) }, new Game(levelConfig(id), (Date.now() ^ (id * 7919)) >>> 0), WIDS[l.world], WIDS[l.world]); }
 function begin(r, g, world, song) {
-  ad.worth = false; // set once this game has gone on long enough to deserve a break after it
   run = { ...r, g, t: 0, best: r.kind === 'level' ? save.levels[r.id]?.score || 0 : best(r.key), dare: null, dareAt: 6, before: { ...g.stats } }; shown = 0; save.stats.games++;
   fx.later.length = 0; worlds.set(world); worlds.setPalette(0); audio.world = world; audio.play(song); audio.intensity = 0; if (audio.lp) audio.lp.frequency.value = 18000; view.silent = false; view.speed = 1; view.wholeT = 0; view.showT = 1; view.gapT = g.n > 5 ? 1.5 : 1.25; stage.auto = 0; stage.desatT = 0; stage.yaw = ((stage.yaw + Math.PI) % (Math.PI * 2)) - Math.PI; stage.tyaw = 0.3; stage.vyaw = 0; stage.pitch = 0.88;
   let act = 0, most = -1; for (let y = 0; y < g.h; y++) { const c = g.layerCount(y); if (c > most && c < g.area) { most = c; act = y; } } view.setGame(g, { active: act });
@@ -241,12 +239,12 @@ const DARES = { lines: [(n) => `Finish ${n} rows`, 'lines', 3, 8], layers: [(n) 
 const darePro = (d) => run.g.stats[DARES[d.k][1]] - d.base;
 function dareTick() {
   const g = run.g; if (run.kind === 'level' || g.over) return; const d = run.dare;
-  if (d) { d.left--; if (darePro(d) >= d.n) { run.dare = null; run.dareAt = g.moves + 4; const p = ['hammer', 'prism', 'swap'][Math.floor(Math.random() * 3)]; g.powers[p]++; g.score += 750; save.stats.dares++; toast('combo', 'Dare won!', `+750 and a free ${{ hammer: 'Hammer', prism: 'Filler', swap: 'Swap' }[p]}`); audio.fanfare(); gain(p); } else if (d.left <= 0) { run.dare = null; run.dareAt = g.moves + 4; } }
-  else if (g.moves >= run.dareAt) { const ks = Object.keys(DARES).filter((k) => k !== run.lastDare && (k !== 'gems' || g.cfg.gemRate > 0.05)), k = ks[Math.floor(Math.random() * ks.length)], D = DARES[k]; run.lastDare = k; run.dare = { k, n: D[2], left: D[3] + (g.n - 4) * 2, base: g.stats[D[1]] }; audio.sfx('surge', { gain: 0.2, rate: 1.6 }); }
+  if (d) { d.left--; if (darePro(d) >= d.n) { run.dare = null; run.dareAt = g.moves + 4; const p = ['hammer', 'prism', 'swap'][Math.floor(Math.random() * 3)]; g.powers[p]++; const won = g.bonus(750); save.stats.dares++; toast('combo', 'Dare won!', `+${won} and a free ${{ hammer: 'Hammer', prism: 'Filler', swap: 'Swap' }[p]}`); audio.fanfare(); gain(p); } else if (d.left <= 0) { run.dare = null; run.dareAt = g.moves + 4; } }
+  else if (g.moves >= run.dareAt && !g.squeeze) { const ks = Object.keys(DARES).filter((k) => k !== run.lastDare && (k !== 'gems' || g.cfg.gemRate > 0.05)), k = ks[Math.floor(Math.random() * ks.length)], D = DARES[k]; run.lastDare = k; run.dare = { k, n: D[2], left: D[3] + (g.n - 4) * 2, base: g.stats[D[1]] }; audio.sfx('surge', { gain: 0.2, rate: 1.6 }); }
 }
 
 // ------------------------------------------------------------------ turn plumbing
-function afterMove(steps) { if (!steps) return; if (run.stuck && steps.some((s) => s.t !== 'stuck')) { if (!steps.some((s) => s.t === 'stuck')) { run.stuck = false; unhint('stuck'); $$('.pw').forEach((b) => b.classList.remove('nudge')); } } save.stats.pieces++; if (run.g.moves >= 8) ad.worth = true; dareTick(); checkAch(); }
+function afterMove(steps) { if (!steps) return; if (run.stuck && steps.some((s) => s.t !== 'stuck')) { if (!steps.some((s) => s.t === 'stuck')) { run.stuck = false; unhint('stuck'); $$('.pw').forEach((b) => b.classList.remove('nudge')); } } save.stats.pieces++; dareTick(); checkAch(); }
 function power(k) {
   const g = run?.g; if (!g || g.over || !g.powers[k] || !view.idle) return; audio.unlock();
   if (k === 'swap') { const s = g.usePower('swap'); if (s) { audio.sfx('whoosh', { gain: 0.5 }); run.stuck = false; unhint('stuck'); view.play(s); afterMove(s); refresh(); } return; }

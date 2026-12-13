@@ -24,16 +24,13 @@ const hold = (on) => page.evaluate((on) => { SLICR.ad.on = on; }, on);
 
 await test('the game opens on the main menu, loading is reported, and a new player is one click from playing', async () => {
   await until(() => SLICR.ready); await wait(700); let c = await calls(); assert(await page.evaluate(() => SLICR.screen === 'title' && document.querySelector('.menu .btn').textContent.trim() === 'Classic'), 'not the menu');
-  assert(c.join() === (site === 'poki' ? 'loadingStop' : 'loadingStart,loadingStop,done:0'), c.join()); await page.click('.menu .btn.main'); await until(() => SLICR.run?.key === 'classic-beginner' && SLICR.screen === 'play'); await wait(700); c = await calls(); assert(c.join() === 'start', c.join());
-  await page.evaluate(() => { SLICR.ad.played = false; SLICR.startLevel(1); }); await until(() => SLICR.run.id === 1); await wait(500); await calls();
+  assert(c.join() === (site === 'poki' ? 'loadingStop' : 'loadingStart,loadingStop,done:0'), c.join()); await page.click('.menu .btn.main'); await until(() => SLICR.run?.key === 'classic-beginner' && SLICR.screen === 'play'); await until(() => window.calls.at(-1) === 'start'); await wait(700); c = await calls(); assert(c.join() === (site === 'poki' ? 'ad:break,quiet:true,adEnd,start' : 'start'), c.join()); assert(await page.evaluate(() => !!SLICR.run.g.cfg.debut), 'the first game is not the staged one');
+  await page.evaluate(() => { SLICR.startLevel(1); }); await until(() => SLICR.run.id === 1 && window.calls.at(-1) === 'start'); await wait(500); await calls();
 });
 await test('nothing but the official SDK is loaded from outside', async () => { assert(outside.length === 1 && /crazygames-sdk-v3|poki-sdk/.test(outside[0]), outside.join()); });
 const win = () => page.evaluate(() => { SLICR.save.seen.tut = SLICR.save.seen.tilt = 1; SLICR.run.g.over = 'win'; SLICR.results({ win: true, stars: 3 }); });
-if (site === 'crazygames') await test('no ad early in a visit, soon after another ad, or after a very short game', async () => {
-  await win(); await wait(300); await page.evaluate(() => document.querySelector('.card .btn.main').click()); await until(() => SLICR.run?.id === 2); // minutes into the visit: none
-  await page.evaluate(() => { SLICR.ad.last = performance.now() - 3600e3; SLICR.startLevel(1); }); await until(() => SLICR.run?.id === 1); // long enough ago, but not one piece was placed
-  await page.evaluate(() => { SLICR.ad.last = performance.now() - 100e3; SLICR.ad.worth = true; SLICR.startLevel(1); }); await wait(300); // a proper game, but an ad less than two minutes ago
-  const c = await calls(); assert(!c.some((x) => x.startsWith('ad')), c.join()); await page.evaluate(() => { SLICR.ad.last = performance.now() - 220e3; SLICR.ad.worth = true; });
+await test('every retry and next level is reported as an ad opportunity, even right after another one', async () => {
+  for (const id of [1, 2, 1]) { await page.evaluate((id) => SLICR.startLevel(id), id); await until((id) => SLICR.run?.id === id && !SLICR.ad.on && window.calls.at(-1) === 'start', id); const c = await calls(); assert(c.filter((x) => x.startsWith('ad:')).length === 1, c.join()); }
 });
 await test('an ad plays between games: play stops first, sound and input are off, then play starts again', async () => {
   await page.evaluate(() => { SLICR.save.seen.tut = SLICR.save.seen.tilt = 1; SLICR.run.g.over = 'win'; SLICR.results({ win: true, stars: 3 }); }); await wait(300); await page.evaluate(() => document.querySelector('.card .btn.main').click());
@@ -41,24 +38,23 @@ await test('an ad plays between games: play stops first, sound and input are off
   const c = (await calls()).filter((x) => !/^(happy|done)/.test(x)); assert(/^stop,ad:(midgame|break),quiet:true,adEnd,start$/.test(c.join()), c.join()); assert(await page.evaluate(() => SLICR.audio.quiet.size === 0), 'still silent');
 });
 await test('pausing stops play; no ad interrupts a running game', async () => {
-  await page.evaluate(() => { SLICR.ad.last = performance.now() - 3600e3; }); await wait(600); assert(!(await calls()).length, 'something fired during play');
+  await wait(600); assert(!(await calls()).length, 'something fired during play');
   await page.keyboard.press('p'); await until(() => document.querySelector('.sheet h2')?.textContent === 'Paused' && window.calls.at(-1) === 'stop'); await page.keyboard.press('p'); await until(() => window.calls.at(-1) === 'start');
   const ads = (await calls()).filter((x) => x.startsWith('ad:')).length; assert(ads === (site === 'poki' ? 1 : 0), `${ads} ads on resume`);
 });
-const levelUp = () => page.evaluate(() => { const { run, view } = SLICR, g = run.g; g.grid.fill(null); g.clears = g.level * 3; g.tray = [g.makePiece('dot'), g.makePiece('duo'), g.makePiece('duo')]; view.setGame(g, { intro: false }); SLICR.refresh(); view.play(g.place(0, 0, 0, 0)); });
+const levelUp = (to) => page.evaluate((to) => { const { run, view } = SLICR, g = run.g; g.grid.fill(null); g.combo = 0; g.level = to - 1; g.clears = (to - 1) * 3; g.tray = [g.makePiece('dot'), g.makePiece('duo'), g.makePiece('duo')]; view.setGame(g, { intro: false }); SLICR.refresh(); view.play(g.place(0, 0, 0, 0)); }, to);
+await test('endless games: every fifth level offers a breather, and the ad waits for the click', async () => {
+  await page.evaluate(() => SLICR.startClassic('beginner')); await until(() => !SLICR.ad.on && SLICR.run?.kind === 'classic' && SLICR.view.idle); await wait(300); await calls(); assert(await page.evaluate(() => !SLICR.run.g.cfg.debut), 'a later game is still staged');
+  await levelUp(4); await wait(1500); let c = await calls(); assert(!c.length && !(await page.$('.sheet')), 'too early: ' + c.join());
+  await levelUp(5); await until(() => document.querySelector('.sheet h2')?.textContent.includes('reached') && window.calls.length); await wait(300);
+  c = await calls(); assert(c.join() === 'stop', c.join()); await page.click('.sheet .btn.main'); await until(() => window.calls.at(-1) === 'start'); c = await calls(); assert(/^ad:(midgame|break),quiet:true,adEnd,start$/.test(c.join()), c.join());
+  await levelUp(6); await wait(1500); c = await calls(); assert(!c.length, 'again too soon: ' + c.join());
+});
 if (site === 'crazygames') {
-  await test('long endless games: after 7 minutes a level-up offers a breather, and the ad waits for the click', async () => {
-    await page.evaluate(() => SLICR.startClassic('beginner')); await until(() => !SLICR.ad.on && SLICR.run?.kind === 'classic' && SLICR.view.idle); await calls();
-    const quiet = () => page.evaluate(() => { SLICR.run.g.combo = 0; }); await quiet(); await levelUp(); await wait(1500); assert(!(await calls()).some((x) => x.startsWith('ad')), 'too early'); assert(!(await page.$('.sheet')), 'card too early');
-    await page.evaluate(() => { SLICR.ad.last = performance.now() - 421e3; }); await quiet(); await levelUp(); await until(() => document.querySelector('.sheet h2')?.textContent.includes('reached') && window.calls.length); await wait(300);
-    let c = await calls(); assert(c.join() === 'stop', c.join()); await page.click('.sheet .btn.main'); await until(() => window.calls.at(-1) === 'start'); c = await calls(); assert(c.join() === 'ad:midgame,quiet:true,adEnd,start', c.join());
-  });
-  await test('no ad available (cooldown, unfilled): the game just goes on', async () => { await page.evaluate(() => { window.adMode = 'adCooldown'; SLICR.ad.last = -1e6; SLICR.ad.worth = true; SLICR.startLevel(3); }); await until(() => SLICR.run?.id === 3 && !SLICR.ad.on); });
+  await test('no ad available (cooldown, unfilled): the game just goes on', async () => { await page.evaluate(() => { window.adMode = 'adCooldown'; SLICR.startLevel(3); }); await until(() => SLICR.run?.id === 3 && !SLICR.ad.on); });
   await test('the site mute switch is obeyed', async () => { const q = await page.evaluate(() => { cgSet({ muteAudio: true }); const a = SLICR.audio.quiet.size; cgSet({ muteAudio: false }); return [a, SLICR.audio.quiet.size]; }); assert(q.join() === '1,0', q.join()); });
   await test('progress is kept in the player\'s CrazyGames data', async () => { await page.evaluate(() => { SLICR.save.levels[1] = { stars: 3, score: 9, moves: 5 }; SLICR.persist(); localStorage.clear(); }); await page.reload(); await until(() => window.SLICR?.ready); assert(await page.evaluate(() => SLICR.save.levels[1]?.stars === 3 && SLICR.screen === 'title'), 'lost'); });
-  await test('with ads switched off (basic launch) there are no empty breathers', async () => { await page.evaluate(() => { window.adMode = 'adsDisabled'; SLICR.ad.last = -1e6; SLICR.ad.worth = SLICR.ad.played = true; SLICR.startLevel(1); }); await until(() => SLICR.run?.id === 1); await page.evaluate(() => SLICR.startClassic('beginner')); await until(() => SLICR.run?.kind === 'classic' && SLICR.view.idle); assert(await page.evaluate(() => SLICR.platform.breakAfter === 0)); });
-} else {
-  await test('no ad timer of our own, as Poki asks', async () => { await page.evaluate(() => SLICR.startClassic('beginner')); await until(() => !SLICR.ad.on && SLICR.run?.kind === 'classic' && SLICR.view.idle); await calls(); await page.evaluate(() => { SLICR.ad.last = performance.now() - 3600e3; }); await levelUp(); await wait(2000); const c = await calls(); assert(!c.length, c.join()); });
+  await test('with ads switched off (basic launch) there are no empty breathers', async () => { await page.evaluate(() => { window.adMode = 'adsDisabled'; SLICR.startLevel(1); }); await until(() => SLICR.run?.id === 1); await page.evaluate(() => SLICR.startClassic('beginner')); await until(() => SLICR.run?.kind === 'classic' && SLICR.view.idle); assert(await page.evaluate(() => SLICR.platform.breakLevels === 0)); });
 }
 await test('layout fits the frame sizes the sites use', async () => {
   for (const [width, height] of [[640, 360], [836, 470], [821, 462], [907, 510], [1031, 580], [1216, 684], [800, 450], [1080, 607]]) { await page.setViewport({ width, height }); await wait(200); const bad = await page.evaluate(() => { const q = ['.tl', '.sc', '.left', '.slider', '.tray'].map((s) => [s, document.querySelector(s).getBoundingClientRect()]), out = q.filter(([, r]) => r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map((x) => x[0]); for (let i = 0; i < q.length; i++) for (let j = i + 1; j < q.length; j++) { const a = q[i][1], c = q[j][1]; if (Math.min(a.right, c.right) - Math.max(a.left, c.left) > 2 && Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top) > 2) out.push(q[i][0] + '/' + q[j][0]); } return out; }); assert(!bad.length, `${width}x${height}: ${bad}`); }

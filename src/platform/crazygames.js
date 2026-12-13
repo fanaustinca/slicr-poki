@@ -1,10 +1,10 @@
 // CrazyGames SDK v3. Rules: https://docs.crazygames.com/requirements/ads/
-// Ads only at natural breaks. The SDK itself refuses anything sooner than 3 minutes after the last ad (adCooldown).
+// Every natural break is reported, without limits of our own. The SDK itself refuses anything sooner than 3 minutes after the last ad (adCooldown).
 import web from './web.js';
 let sdk = null, off = false;
 const safe = (f) => { try { return f(); } catch (e) { console.warn('CrazyGames', e?.message || e); return undefined; } };
 const P = {
-  ...web, name: 'crazygames', ads: true, breakAfter: 7 * 60, gap: 210,
+  ...web, name: 'crazygames', ads: true, breakLevels: 5,
   async init() {
     const s = window.CrazyGames?.SDK; if (!s) return;
     const ok = await Promise.race([s.init().then(() => true, () => false), new Promise((r) => setTimeout(r, 8000, false))]);
@@ -23,7 +23,7 @@ const P = {
   adBreak(onStart) {
     if (!sdk || off) return Promise.resolve();
     return new Promise((done) => {
-      try { sdk.ad.requestAd('midgame', { adStarted: onStart, adFinished: () => done(), adError: (e) => { if (e?.code === 'adsDisabled' || e?.code === 'adblock') { off = true; P.breakAfter = 0; } done(); } }); } catch { done(); }
+      try { sdk.ad.requestAd('midgame', { adStarted: onStart, adFinished: () => done(), adError: (e) => { if (e?.code === 'adsDisabled' || e?.code === 'adblock') { off = true; P.breakLevels = 0; } done(); } }); } catch { done(); }
     });
   },
 };

@@ -85,6 +85,26 @@ export class Game {
   fitsAnywhere(piece) { for (let y = 0; y < this.h; y++) if (this.fitsLayer(piece, y)) return true; return false; }
   anyMove() { return this.tray.some((p) => p && this.fitsAnywhere(p)); }
 
+  // ---------- the very first game
+  /**
+   * How hard a first game is being brought to its end, 0..1. A new player's first game is staged (cfg.debut): generous up to
+   * debut.ease points, then ever less kind until debut.full, so that it is over in a few minutes, below debut.cap.
+   * Every later game is dealt by the ordinary rules.
+   */
+  get squeeze() { const d = this.cfg.debut; return d ? Math.max(0, Math.min(1, Math.max((this.score - d.ease) / (d.full - d.ease), (this.moves - d.pieces) / 12))) : 0; }
+  /** The least helpful shapes that could be dealt. At least one of the three always fits, unless nothing does. */
+  toughTrio() {
+    const r = this.rng, s = this.squeeze, fits = {}, hard = {};
+    for (const [k, w] of Object.entries(POOLS.hard)) if (SHAPES[k].rots.some((c) => c.every(([x, y, z]) => x < this.n && y < this.h && z < this.n))) hard[k] = w + SHAPES[k].size;
+    const open = (k) => (fits[k] ??= this.fitsAnywhere({ shape: k }));
+    return [0, 1, 2].map(() => {
+      if (r() > 0.35 + s * 0.65) return weighted(r, this.pool());
+      let worst = null, low = Infinity;
+      for (let i = 0; i < 4 + s * 6; i++) { const k = weighted(r, hard), v = (open(k) ? this.fitScore(k) : -1) + r() * 0.3; if (v < low) { low = v; worst = k; } }
+      return worst;
+    });
+  }
+
   // ---------- dealing
   makePiece(shape) {
     const r = this.rng, s = SHAPES[shape], c = this.cfg;
@@ -151,7 +171,7 @@ export class Game {
   }
   /** Endless modes watch the cube: when the end is near, a few times per game, the next piece is cut to fit. */
   rescue(slots) {
-    if (this.rescues <= 0 || this.moves - this.rescuedAt < 10) return false;
+    if (this.rescues <= 0 || this.squeeze || this.moves - this.rescuedAt < 10) return false;
     const fit = this.perfectFit(slots.length);
     if (!fit) return false;
     fit.groups.forEach((cells, i) => {
@@ -164,10 +184,10 @@ export class Game {
   /** Deals and reports it, plus the lifeline if one was handed out. */
   dealInto(steps, extra = {}) { this.saved = null; this.deal(); steps.push({ t: 'deal', ...extra }); if (this.saved) steps.push(this.saved); }
   deal() {
-    const pool = this.pool();
+    const pool = this.pool(), debut = this.cfg.debut, squeeze = this.squeeze;
     const r = this.rng, memo = {}, worth = (s) => (memo[s] ??= this.fitScore(s));
     const draw = () => {
-      if (r() >= this.help) return weighted(r, pool);
+      if (r() >= (debut ? 0.9 : this.help)) return weighted(r, pool);
       let best = null, bs = -Infinity;
       for (let k = 0; k < 5; k++) {
         const s = weighted(r, pool), v = worth(s) + r() * 0.5;
@@ -176,12 +196,13 @@ export class Game {
       return best;
     };
     let pick = null;
-    const tries = this.cfg.ramp ? Math.max(1, 10 - this.level * this.cfg.mercyDrop) : 12;
+    const tries = squeeze ? 0 : debut ? 12 : this.cfg.ramp ? Math.max(1, 10 - this.level * this.cfg.mercyDrop) : 12;
     for (let t = 0; t < tries; t++) {
       pick = [draw(), draw(), draw()];
       if (new Set(pick).size === 1) continue;
       if (this.sequenceFits(pick)) break;
     }
+    if (squeeze) pick = this.toughTrio();
     if (!pick.some((s) => this.fitsAnywhere({ shape: s }))) {
       const ok = Object.keys(pool).filter((s) => this.fitsAnywhere({ shape: s }));
       if (ok.length) pick[r.int(3)] = r.pick(ok);
@@ -237,8 +258,10 @@ export class Game {
   rotate(slot, axis = 'y', n = 1) { const p = this.tray[slot]; if (p) p.cells = rotateCells(p.cells, axis, n); return p; }
 
   // ---------- scoring
-  add(pts) { const p = Math.round(pts * (this.surge > 0 ? 2 : 1)); this.score += p; return p; }
-  addCharge(v) { if (this.surge <= 0) this.charge = Math.min(100, this.charge + v); }
+  add(pts) { return this.bonus(Math.round(pts * (this.surge > 0 ? 2 : 1))); }
+  /** Adds points as they are. A first game closes in on its cap without ever reaching it. */
+  bonus(p) { const d = this.cfg.debut; if (d) p = Math.min(p, Math.max(0, Math.floor((d.cap - this.score) * 0.3))); this.score += p; return p; }
+  addCharge(v) { if (this.surge <= 0 && !this.squeeze) this.charge = Math.min(100, this.charge + v); }
 
   // ---------- turns
   place(slot, x, y, z) {
@@ -518,9 +541,10 @@ export class Game {
       if (all.length) { steps.push({ t: 'flick', on: !this.dark, ids: all.map((v) => v.id) }); if (!this.dark) again(was); }
     }
     // endless modes: after a few levels loose blobs drip into the cube, more often and more at once as levels go up
-    if (c.ramp && this.level >= c.dripFrom && this.moves % Math.max(2, c.dripEvery - Math.floor(this.level / 2)) === 0) {
+    const squeeze = this.squeeze;
+    if (squeeze > 0.3 ? this.moves % 2 === 0 || squeeze === 1 : c.ramp && this.level >= c.dripFrom && this.moves % Math.max(2, c.dripEvery - Math.floor(this.level / 2)) === 0) {
       const cells = [];
-      for (let k = 0; k < Math.min(Math.floor(this.area / 4), 1 + Math.floor(this.level / c.dripGrow)); k++) {
+      for (let k = 0; k < Math.min(Math.floor(this.area / 4), 1 + Math.floor(this.level / c.dripGrow) + Math.round(squeeze)); k++) {
         const free = this.freeCells().filter(([, y]) => this.area - this.layerCount(y) > 2); // a blob gets in the way, it never finishes a layer for you
         if (!free.length) break;
         const [x, y, z] = r.pick(free);
@@ -590,4 +614,6 @@ export const CLASSIC = {
   medium: { label: 'Medium', n: 5, h: 5, pool: 'mid', poolHard: 'hard', help: 0.6, bombRate: 0.07, iceRate: 0.03, ramp: true, rescues: 3, levelPieces: 9, poolSpan: 6, helpDrop: 0.1, mercyDrop: 2, dripFrom: 3, dripEvery: 7, dripGrow: 4, blurb: '5×5×5, bigger shapes' },
   expert: { label: 'Expert', n: 6, h: 6, pool: 'deep', poolHard: 'abyss', help: 0.6, bombRate: 0.08, iceRate: 0.04, ramp: true, rescues: 3, levelPieces: 9, poolSpan: 6, helpDrop: 0.1, mercyDrop: 2, dripFrom: 3, dripEvery: 6, dripGrow: 3, levelStep: 2, blurb: '6×6×6, multi-layer pieces' },
 };
+// Added to the very first game a player ever plays, see squeeze().
+export const DEBUT = { debut: { ease: 13000, full: 20000, cap: 29900, pieces: 45 } };
 export const GEM_RATE = 0.09;
