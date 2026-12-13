@@ -1,6 +1,6 @@
 :root{--ink:#eaf4ff;--mute:#9db6d3;--line:rgba(150,200,255,.2);--panel:rgba(8,22,44,.72);--solid:#0b1c36;--blue:#4db8ff;--deep:#1a63e0;--gold:#ffb52a;--green:#2bd48f;--red:#ff5a4a;--acc:#6fc3ff;--disp:'Unbounded Variable',system-ui,sans-serif;--body:'Figtree Variable',system-ui,sans-serif;--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;background:#071326;color:var(--ink);font:500 16px/1.4 var(--body);user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+html,body{height:100%;overflow:hidden;background:#071326;color:var(--ink);font:500 16px/1.4 var(--body);user-select:none;-webkit-user-select:none;overscroll-behavior:none;touch-action:pan-x pan-y}
 canvas{display:block}#gl{position:fixed;inset:0;width:100%;height:100%;touch-action:none}#confetti{position:fixed;inset:0;pointer-events:none;z-index:9}.sheet.win{background:rgba(3,10,24,.28)}
 #ui,#pops{position:fixed;inset:0;pointer-events:none}#pops{z-index:20;overflow:hidden}#ui{z-index:10}
 #ui button,#ui input,#ui .hit{pointer-events:auto}

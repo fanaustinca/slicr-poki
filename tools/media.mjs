@@ -79,6 +79,22 @@ async function film(kind) {
   execFileSync(ff, ['-y', '-loglevel', 'error', '-loop', '1', '-framerate', String(FPS), '-t', '0.35', '-i', first, '-framerate', String(FPS), '-t', String(n / FPS), '-i', `${dir}/%05d.jpg`, '-filter_complex', `[0]scale=${W}:${H}:flags=lanczos:out_range=tv:out_color_matrix=bt709,setsar=1,format=yuv420p[a];[1]scale=${W}:${H}:in_range=pc:out_range=tv:out_color_matrix=bt709,setsar=1,format=yuv420p[b];[a][b]concat=n=2:v=1[v]`, '-map', '[v]', '-c:v', 'libx264', '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-preset', 'slow', '-crf', '18', '-maxrate', '18M', '-bufsize', '24M', '-movflags', '+faststart', '-an', out]);
   console.log(out, (fs.statSync(out).size / 1e6).toFixed(1) + ' MB', (0.35 + n / FPS).toFixed(1) + ' s'); await page.close();
 }
+/** Screenshots of real games: a bot plays a real level (or Classic) until a piece finishes a layer, and that moment is caught. */
+const STILLS = [{ name: 'classic' }, { name: 'glow', id: 190 }, { name: 'ocean', id: 30, drag: true }, { name: 'space', id: 50, drag: true }];
+async function still({ name, id, min = 9, drag }) {
+  const page = await studio([1280, 720], 1.5);
+  await page.evaluate(({ id, min, drag }) => {
+    const S = SLICR; S.save.stats.games ||= 1; S.save.seen = new Proxy({}, { get: () => 1 }); if (id) S.startLevel(id); else S.startClassic('medium', true); run(4); const { view } = S, g = S.run.g;
+    for (let k = 0; k < 200 && !g.over; k++) { const m = S.bestMove(g); if (!m) throw new Error('stuck'); for (const ax of m.ops) g.rotate(m.slot, ax); const c = g.tray[m.slot].cells, hit = [...new Set(c.map((q) => q[1]))].some((y) => g.layerCount(m.y + y) + c.filter((q) => q[1] === y).length === g.area);
+      if (hit && k >= min && g.tray.filter(Boolean).length > 1) { window.next = m; break; } g.place(m.slot, m.x, m.y, m.z); }
+    view.setGame(g, { intro: false, active: next.y }); S.refresh(); run(3); document.querySelectorAll('.banner').forEach((q) => q.remove()); if (!drag) { view.play(g.place(next.slot, next.x, next.y, next.z)); S.refresh(); return; }
+    const r = document.querySelectorAll('.slot')[next.slot].getBoundingClientRect(), c = g.tray[next.slot].cells, e = [0, 2].map((k) => Math.max(...c.map((q) => q[k]))), q = S.stage.project(...view.world(next.x + e[0] / 2, view.active, next.z + e[1] / 2)), from = [r.x + r.width / 2, r.y + r.height / 2];
+    view.startDrag(next.slot, ...from, false); for (let k = 1; k <= 30; k++) { view.moveDrag(from[0] + (q.x - from[0]) * k / 30, from[1] + (q.y - from[1]) * k / 30); step(1000 / 60); }
+  }, { id, min, drag });
+  for (let i = 0; i < (drag ? 2 : 13); i++) { await page.evaluate(() => { for (let k = 0; k < 6; k++) step(1000 / 60); }); await page.screenshot({ path: `${RAW}/still-${name}-${i}.png` }); }
+  await page.close(); console.log('still', name);
+}
+if (what === 'stills') for (const s of STILLS) await still(s).catch((e) => console.log(s.name, e.message));
 if (what === 'all' || what === 'covers') for (const k of Object.keys(SIZES)) await cover(k);
 for (const k of ['landscape', 'portrait', 'square']) if (what === 'all' || what === k) await film(k);
 await b.close(); srv.close();

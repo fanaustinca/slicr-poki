@@ -63,6 +63,13 @@ await test('losing shows results, saves the score and flags a new record', async
   const score = await page.evaluate(() => { const g = SLICR.run.g; g.powers = { hammer: 0, prism: 0, swap: 0 }; g.over = null; return g.score; }); await page.keyboard.press('Escape'); await clickText('End run'); await page.waitForSelector('.res .rec', { timeout: 60000 });
   assert(await page.evaluate((s) => SLICR.save.boards['classic-beginner'][0].score === s, score), 'score not saved'); await new Promise((r) => setTimeout(r, 900)); await shot(page, 'record.png');
 });
+await test('block styles can be changed in the middle of a game, which then goes on', async () => {
+  await page.evaluate(() => { SLICR.startClassic('beginner'); SLICR.save.dev = true; }); await until(() => SLICR.view.idle); const was = await page.evaluate(() => JSON.stringify([SLICR.run.g.score, SLICR.run.g.moves, SLICR.save.skin]));
+  await page.click('.tl [aria-label="Block styles"]'); await until(() => document.querySelectorAll('.skin').length > 5); await page.evaluate(() => document.querySelectorAll('.skin')[3].click()); await shot(page, 'styles-in-game.png');
+  await page.keyboard.press('Escape'); await until(() => !document.querySelector('.sheet')); await new Promise((r) => setTimeout(r, 500)); await shot(page, 'style-changed.png');
+  const r = await page.evaluate((was) => { const [score, moves, skin] = JSON.parse(was), S = SLICR, ok = [S.screen === 'play' && !S.run.g.over, S.run.g.score === score && S.run.g.moves === moves, S.view.skin !== skin && S.view.skin === S.save.skin]; S.save.skin = S.view.skin = skin; S.save.dev = false; S.persist(); return ok; }, was); assert(r.every(Boolean), r.join());
+  await page.evaluate(() => SLICR.startLevel(1)); assert(!(await page.$('.tl [aria-label="Block styles"]')), 'offered in a world with its own blocks'); await page.evaluate(() => SLICR.startClassic('beginner'));
+});
 for (const [name, id] of [['forest', 8], ['ocean', 21], ['space', 41], ['ember', 63], ['clockwork', 83], ['christmas', 102], ['new year', 122], ['dunes', 150], ['storm', 172], ['glow', 192], ['volt', 212], ['aurora', 232]]) await test(`adventure ${name}: level ${id} plays in sync with the rules`, async () => {
   await page.evaluate((id) => { for (const k of ['tut', 'ice', 'bomb', 'vine', 'bubble', 'hole', 'gem', 'magma', 'gear', 'gift', 'rocket', 'tilt', 'hour', 'storm', 'spore', 'flick', 'frost']) SLICR.save.seen[k] = 1; SLICR.startLevel(id); }, id); await until(() => SLICR.view.idle);
   for (let i = 0; i < (process.env.CI ? 3 : 7); i++) { if (await page.evaluate(() => !!SLICR.run.g.over) || !await mouseMove()) break; if (await page.evaluate(() => SLICR.run.g.over === 'win')) break; await synced(); } await shot(page, `level-${id}.png`);

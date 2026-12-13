@@ -20,7 +20,7 @@ export class AudioEngine {
   upload() { for (const k in this.raw) if (!this.bufs[k]) { const b = this.ctx.createBuffer(1, this.raw[k].length, SR); b.copyToChannel(this.raw[k], 0); this.bufs[k] = b; } this.raw = {}; }
   /** Must be called from a user gesture once. */
   unlock() {
-    if (this.ctx) { if (this.ctx.state === 'suspended' && !document.hidden) this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running' && !document.hidden) this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     const c = this.ctx = new AC({ latencyHint: 'interactive', sampleRate: SR });
     const g = (v, to) => { const n = c.createGain(); n.gain.value = v; n.connect(to); return n; };
