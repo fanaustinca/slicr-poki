@@ -1,5 +1,5 @@
 // Pure game rules. No rendering, no DOM. Every mutation returns a list of "steps" the view plays back in order.
-import { SHAPES, POOLS, weighted, rotateCells, customShape } from './pieces.js';
+import { SHAPES, POOLS, weighted, rotateCells, customShape, orientations } from './pieces.js';
 import { makeRng } from './rng.js';
 
 export const COLORS = 7;
@@ -24,6 +24,15 @@ export const FOOTPRINTS = {
 };
 
 export const isFilled = (c) => !!c && c.k !== 'vine' && c.k !== 'hole' && !c.off; // flicker blocks only count while they are lit
+
+/** Can this shape go into an empty cube of this size at all, turned any way? A long piece in a small cube can not, and must never be dealt. */
+const ROOM = new Map();
+function roomFor(shape, n, h, foot) {
+  const id = [shape, n, h, foot].join(); if (ROOM.has(id)) return ROOM.get(id);
+  const free = (x, y, z) => x < n && z < n && y < h && FOOTPRINTS[foot](x, z, n);
+  const ok = orientations(SHAPES[shape].rots[0]).some(({ cells }) => { for (let y = 0; y < h; y++) for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) if (cells.every(([a, b, c]) => free(x + a, y + b, z + c))) return true; return false; });
+  ROOM.set(id, ok); return ok;
+}
 
 export class Game {
   /**
@@ -229,8 +238,10 @@ export class Game {
     const have = this.grid.filter((c) => c && is(c)).length + this.tray.reduce((n, p) => n + (p ? p.extras.filter(is).length : 0), 0);
     return goal - this.goalValue(type) - have;
   }
-  /** The current shape mix. In endless modes it slides from the gentle pool to the tough one as levels go up. */
-  pool() {
+  /** The current shape mix, without anything too big for this cube. */
+  pool() { return Object.fromEntries(Object.entries(this.mix()).filter(([s]) => roomFor(s, this.n, this.h, this.cfg.shape))); }
+  /** In endless modes it slides from the gentle pool to the tough one as levels go up. */
+  mix() {
     const a = typeof this.cfg.pool === 'string' ? POOLS[this.cfg.pool] : this.cfg.pool;
     if (!this.cfg.poolHard) return a;
     const b = POOLS[this.cfg.poolHard], k = Math.min(1, (this.level - 1) / this.cfg.poolSpan), out = {};
